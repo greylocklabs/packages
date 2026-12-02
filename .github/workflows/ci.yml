@@ -61,3 +61,15 @@ jobs:
           name: test-repo
           path: /srv/repo
       - run: tests/repo_test.sh pacman /srv/repo
+
+  manjaro:
+    needs: apt
+    runs-on: ubuntu-latest
+    container: manjarolinux/base:latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-repo
+          path: /srv/repo
+      - run: tests/repo_test.sh manjaro /srv/repo

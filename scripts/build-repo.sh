@@ -10,7 +10,10 @@
 # "ubuntu" suite, named by <name>-ubuntu.sources: an app's <app>-ubuntu_*.deb
 # files where it has them, and its Debian ones where it does not. When there are
 # Arch packages, arch/ holds a pacman repository of them, named in
-# arch/<name>.conf, with each package's newest version listed.
+# arch/<name>.conf, with each package's newest version listed; and manjaro/ one
+# of the <app>-manjaro-*.pkg.tar.zst packages, built against Manjaro's libraries,
+# which lag Arch's. An app with no Manjaro build is left out of manjaro/, as
+# Arch's may not run there.
 # Needs rpmsign, createrepo_c, apt-ftparchive, gpg, and repo-add for Arch.
 #
 # Settings, from the environment:
@@ -33,7 +36,14 @@ site="${REPO_URL:-https://packages.greylocklabs.org}"
 
 shopt -s nullglob
 rpms=("$packages"/*.rpm)
-arch=("$packages"/*.pkg.tar.zst)
+arch=()
+manjaro=()
+for pkg in "$packages"/*.pkg.tar.zst; do
+    case "$(basename "$pkg")" in
+    *-manjaro-*) manjaro+=("$pkg") ;;
+    *) arch+=("$pkg") ;;
+    esac
+done
 debian=()
 ubuntu=()
 for deb in "$packages"/*.deb; do
@@ -108,12 +118,15 @@ EOF
 suite stable main "$name.sources" "${debian[@]}"
 suite ubuntu ubuntu "$name-ubuntu.sources" "${ubuntu[@]}"
 
-# pacman checks each package and the database against a detached signature beside it.
-if [ ${#arch[@]} -gt 0 ]; then
-    mkdir -p "$out/arch/x86_64"
-    cp "${arch[@]}" "$out/arch/x86_64/"
+# A pacman repository in <out>/<dir> of the given packages, named in <dir>/<name>.conf. pacman
+# checks each package and the database against a detached signature beside it.
+pacman_repo() {
+    local dir="$1"
+    shift
+    mkdir -p "$out/$dir/x86_64"
+    cp "$@" "$out/$dir/x86_64/"
     (
-        cd "$out/arch/x86_64"
+        cd "$out/$dir/x86_64"
         for package in *.pkg.tar.zst; do
             gpg --batch --yes --local-user "$key" --detach-sign "$package"
         done
@@ -129,10 +142,13 @@ if [ ${#arch[@]} -gt 0 ]; then
             done
         done
     )
-    cat >"$out/arch/$name.conf" <<EOF
+    cat >"$out/$dir/$name.conf" <<EOF
 
 [$name]
 SigLevel = Required
-Server = $site/arch/\$arch
+Server = $site/$dir/\$arch
 EOF
-fi
+}
+
+[ ${#arch[@]} -eq 0 ] || pacman_repo arch "${arch[@]}"
+[ ${#manjaro[@]} -eq 0 ] || pacman_repo manjaro "${manjaro[@]}"
