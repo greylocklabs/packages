@@ -44,6 +44,12 @@ sudo pacman-key --lsign-key 09361156310986845012EA9E3E6A2C1FAFEEECEC
 curl -fsSL https://packages.greylocklabs.org/arch/greylocklabs.conf | sudo tee -a /etc/pacman.conf
 sudo pacman -Syu callie jot</code></pre>
 
+<h2>Manjaro</h2>
+<pre><code>curl -fsSL https://packages.greylocklabs.org/greylocklabs.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 09361156310986845012EA9E3E6A2C1FAFEEECEC
+curl -fsSL https://packages.greylocklabs.org/manjaro/greylocklabs.conf | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu callie jot</code></pre>
+
 <p>
   The key's fingerprint is <code>0936 1156 3109 8684 5012 EA9E 3E6A 2C1F AFEE ECEC</code>. Packages
   are built by each app's release workflow on GitHub, and the repository is rebuilt from those
