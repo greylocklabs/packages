@@ -5,6 +5,7 @@
 #                                     and installs from them with apt
 #   tests/repo_test.sh dnf <dir>      in Fedora: installs from <dir> with dnf
 #   tests/repo_test.sh pacman <dir>   in Arch: installs from <dir> with pacman
+#   tests/repo_test.sh manjaro <dir>  in Manjaro: installs its own build from <dir>
 #
 # <dir> must be the same absolute path in both, as the repository files name it.
 # Needs root, as it installs packages; meant for CI containers.
@@ -13,8 +14,8 @@ export DEBIAN_FRONTEND=noninteractive
 
 mode="${1:-}"
 dir="${2:-}"
-case "$mode" in build | dnf | pacman) ;; *)
-    echo "usage: repo_test.sh <build|dnf|pacman> <dir>" >&2
+case "$mode" in build | dnf | pacman | manjaro) ;; *)
+    echo "usage: repo_test.sh <build|dnf|pacman|manjaro> <dir>" >&2
     exit 2
     ;;
 esac
@@ -70,12 +71,16 @@ EOF
     cp "$top"/RPMS/x86_64/*.rpm "$out/"
 }
 
-# An Arch package of <package> at <version>, as makepkg lays one out, into <out>.
+# An Arch package of <package> at <version>, as makepkg lays one out, into <out>, holding
+# /usr/share/<package>/<system> with the version in it. A Manjaro build's file is named
+# <package>-manjaro-*, its package still <package>.
 fake_pkg() {
-    local package="$1" version="$2" out="$3" root
+    local package="$1" version="$2" out="$3" system="${4:-arch}" root file
     root="$(mktemp -d)"
     mkdir -p "$root/usr/share/$package"
-    echo "$version" >"$root/usr/share/$package/arch"
+    echo "$version" >"$root/usr/share/$package/$system"
+    file="$package-$version-x86_64.pkg.tar.zst"
+    [ "$system" = arch ] || file="$package-$system-$version-x86_64.pkg.tar.zst"
     cat >"$root/.PKGINFO" <<EOF
 pkgname = $package
 pkgbase = $package
@@ -92,7 +97,7 @@ EOF
         cd "$root"
         LANG=C bsdtar -czf .MTREE --format=mtree \
             --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO usr
-        LANG=C bsdtar --zstd -cf "$out/$package-$version-x86_64.pkg.tar.zst" .PKGINFO .MTREE usr
+        LANG=C bsdtar --zstd -cf "$out/$file" .PKGINFO .MTREE usr
     )
 }
 
@@ -114,6 +119,7 @@ if [ "$mode" = build ]; then
     # is added first.
     fake_pkg greylock-test 1.10-1 "$packages"
     fake_pkg greylock-test 1.9-1 "$packages"
+    fake_pkg greylock-test 1.10-1 "$packages" manjaro
 
     rm -rf "$dir"
     REPO_URL="file://$dir/greylocklabs" "$here/scripts/build-repo.sh" \
@@ -128,7 +134,9 @@ if [ "$mode" = build ]; then
         callie/deb/callie.sources callie/deb/callie-ubuntu.sources \
         greylocklabs/arch/greylocklabs.conf greylocklabs/arch/x86_64/greylocklabs.db \
         greylocklabs/arch/x86_64/greylocklabs.db.sig \
-        greylocklabs/arch/x86_64/greylock-test-1.10-1-x86_64.pkg.tar.zst.sig; do
+        greylocklabs/arch/x86_64/greylock-test-1.10-1-x86_64.pkg.tar.zst.sig \
+        greylocklabs/manjaro/greylocklabs.conf greylocklabs/manjaro/x86_64/greylocklabs.db \
+        greylocklabs/manjaro/x86_64/greylock-test-manjaro-1.10-1-x86_64.pkg.tar.zst.sig; do
         [ -s "$dir/$file" ] || fail "missing $file"
     done
     grep -q '^Origin: Greylock Labs$' "$dir/greylocklabs/deb/dists/stable/Release" ||
@@ -142,6 +150,8 @@ if [ "$mode" = build ]; then
         "$dir/greylocklabs/rpm/repodata/repomd.xml" 2>/dev/null || fail "repomd.xml is not signed"
     [ ! -L "$dir/greylocklabs/arch/x86_64/greylocklabs.db" ] ||
         fail "the pacman database is a symlink, which the site does not serve"
+    [ ! -e "$dir/greylocklabs/arch/x86_64/greylock-test-manjaro-1.10-1-x86_64.pkg.tar.zst" ] ||
+        fail "the Manjaro build is in the Arch repository"
 
     # Each apt suite installs its own build, checked through the signature.
     for sources in greylocklabs.sources greylocklabs-ubuntu.sources; do
@@ -162,17 +172,19 @@ if [ "$mode" = build ]; then
     done
     rm -f /etc/apt/sources.list.d/greylocklabs*.sources
     echo "the apt repositories install"
-elif [ "$mode" = pacman ]; then
+elif [ "$mode" = pacman ] || [ "$mode" = manjaro ]; then
+    system=arch
+    [ "$mode" = pacman ] || system=manjaro
     pacman-key --init >/dev/null 2>&1
     pacman-key --add "$dir/greylocklabs/greylocklabs.asc" >/dev/null 2>&1
     key="$(gpg --with-colons --show-keys "$dir/greylocklabs/greylocklabs.asc" |
         awk -F: '/^fpr/ { print $10; exit }')"
     pacman-key --lsign-key "$key" >/dev/null 2>&1
-    cat "$dir/greylocklabs/arch/greylocklabs.conf" >>/etc/pacman.conf
+    cat "$dir/greylocklabs/$system/greylocklabs.conf" >>/etc/pacman.conf
     pacman -Sy --noconfirm greylock-test >/dev/null
-    [ "$(cat /usr/share/greylock-test/arch)" = 1.10-1 ] ||
-        fail "pacman did not install the newest release"
-    echo "the pacman repository installs"
+    [ "$(cat "/usr/share/greylock-test/$system")" = 1.10-1 ] ||
+        fail "pacman did not install the newest $system release"
+    echo "the $system pacman repository installs"
 else
     for name in greylocklabs callie; do
         cp "$dir/$name/rpm/$name.repo" /etc/yum.repos.d/
